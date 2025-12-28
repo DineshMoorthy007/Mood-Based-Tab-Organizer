@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mood Customization - Tab Organizer</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎨 Customize Your Moods</h1>
+      <p class="subtitle">Personalize each mood to match your workflow</p>
+    </header>
+    
+    <div class="mood-sections">
+      <!-- Focused Mode -->
+      <section class="mood-section" data-mood="focused">
+        <div class="section-header">
+          <h2>⚡ Focused Mode</h2>
+          <div class="color-picker-wrapper">
+            <label>Theme Color:</label>
+            <input type="color" id="focused-color" value="#FFD700" class="color-picker">
+          </div>
+        </div>
+        
+        <div class="form-group">
+          <label for="focused-domains">Work Domains (one per line):</label>
+          <textarea 
+            id="focused-domains" 
+            rows="6" 
+            placeholder="slack.com&#10;github.com&#10;docs.google.com"
+          ></textarea>
+          <small>Enter domain names (e.g., slack.com) that should be highlighted as work-related</small>
+        </div>
+      </section>
+      
+      <!-- Relaxed Mode -->
+      <section class="mood-section" data-mood="relaxed">
+        <div class="section-header">
+          <h2>🌊 Relaxed Mode</h2>
+          <div class="color-picker-wrapper">
+            <label>Theme Color:</label>
+            <input type="color" id="relaxed-color" value="#87CEEB" class="color-picker">
+          </div>
+        </div>
+        
+        <div class="form-group">
+          <label for="relaxed-domains">Entertainment Domains (one per line):</label>
+          <textarea 
+            id="relaxed-domains" 
+            rows="6" 
+            placeholder="youtube.com&#10;spotify.com&#10;netflix.com"
+          ></textarea>
+          <small>Enter domain names that should be pinned as entertainment</small>
+        </div>
+        
+        <div class="form-group">
+          <label for="relaxed-playlist">YouTube Playlist URL:</label>
+          <input 
+            type="url" 
+            id="relaxed-playlist" 
+            placeholder="https://www.youtube.com/watch?v=..."
+            class="url-input"
+          >
+          <small>Enter a YouTube playlist or video URL to open automatically</small>
+        </div>
+      </section>
+      
+      <!-- Creative Mode -->
+      <section class="mood-section" data-mood="creative">
+        <div class="section-header">
+          <h2>✨ Creative Mode</h2>
+          <div class="color-picker-wrapper">
+            <label>Theme Color:</label>
+            <input type="color" id="creative-color" value="#FF69B4" class="color-picker">
+          </div>
+        </div>
+        
+        <div class="form-group">
+          <label for="creative-tools">Design Tool URLs (one per line):</label>
+          <textarea 
+            id="creative-tools" 
+            rows="6" 
+            placeholder="figma.com&#10;canva.com&#10;dribbble.com"
+          ></textarea>
+          <small>Enter domain names of design tools to open automatically</small>
+        </div>
+      </section>
+    </div>
+    
+    <!-- Custom Moods Section -->
+    <div class="custom-moods-section">
+      <div class="section-header">
+        <h2>🎨 Custom Mood Profiles</h2>
+        <button id="add-custom-mood-btn" class="btn btn-primary">➕ Add Custom Mood</button>
+      </div>
+      
+      <div id="custom-moods-list" class="custom-moods-list">
+        <!-- Custom moods will be dynamically added here -->
+      </div>
+    </div>
+    
+    <div class="actions">
+      <button id="save-btn" class="btn btn-primary">💾 Save Preferences</button>
+      <button id="reset-btn" class="btn btn-secondary">🔄 Reset to Defaults</button>
+    </div>
+    
+    <div id="status-message" class="status-message"></div>
+  </div>
+  
+  <!-- Custom Mood Modal -->
+  <div id="custom-mood-modal" class="modal" style="display: none;">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="modal-title">Add Custom Mood</h2>
+        <button class="modal-close" id="modal-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="custom-mood-name">Mood Name:</label>
+          <input type="text" id="custom-mood-name" placeholder="e.g., Hackathon Mode" class="text-input" required>
+        </div>
+        
+        <div class="form-group">
+          <label for="custom-mood-icon">Icon (Emoji):</label>
+          <input type="text" id="custom-mood-icon" placeholder="🚀" class="text-input" maxlength="2">
+          <small>Enter an emoji to represent this mood</small>
+        </div>
+        
+        <div class="form-group">
+          <label for="custom-mood-color">Theme Color:</label>
+          <input type="color" id="custom-mood-color" value="#667eea" class="color-picker">
+        </div>
+        
+        <div class="form-group">
+          <label for="custom-mood-domains">Auto-Launch Websites (one per line):</label>
+          <textarea id="custom-mood-domains" rows="4" placeholder="github.com&#10;stackoverflow.com&#10;dev.to" class="textarea-input"></textarea>
+          <small>Enter domain names or full URLs to open automatically</small>
+        </div>
+        
+        <div class="form-group">
+          <label for="custom-mood-music">Music/Ambient Sound URL:</label>
+          <input type="url" id="custom-mood-music" placeholder="https://www.youtube.com/watch?v=..." class="url-input">
+          <small>Enter a YouTube, Spotify, or other music URL</small>
+        </div>
+        
+        <div class="form-group">
+          <label>Tab Actions:</label>
+          <div class="checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="custom-mood-pin" value="pin">
+              <span>Pin matching tabs</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="custom-mood-group" value="group" checked>
+              <span>Group matching tabs</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="custom-mood-close" value="close">
+              <span>Close non-matching tabs</span>
+            </label>
+          </div>
+        </div>
+        
+        <div class="form-group">
+          <label for="custom-mood-match-domains">Domains to Match (for pin/group/close actions):</label>
+          <textarea id="custom-mood-match-domains" rows="4" placeholder="github.com&#10;stackoverflow.com" class="textarea-input"></textarea>
+          <small>Enter domains to match for tab actions (leave empty to match all tabs)</small>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="modal-save" class="btn btn-primary">💾 Save Mood</button>
+        <button id="modal-cancel" class="btn btn-secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+  
+  <script src="options.js"></script>
+</body>
+</html>
+

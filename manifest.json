@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Mood-Based Tab Organizer",
+  "version": "1.0.0",
+  "description": "Rearrange browser tabs, apply color schemes, and trigger background music based on your mood",
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtube.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "Assets/icon16.png",
+      "48": "Assets/icon48.png",
+      "128": "Assets/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_page": "options.html",
+  "icons": {
+    "16": "Assets/icon16.png",
+    "48": "Assets/icon48.png",
+    "128": "Assets/icon128.png"
+  }
+}
+

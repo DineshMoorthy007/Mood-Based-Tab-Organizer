@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mood-Based Tab Organizer</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎭 Vibe Shifter</h1>
+      <p class="subtitle">Transform your browsing environment</p>
+    </header>
+    
+    <div class="mood-selector" id="moodSelector">
+      <button class="mood-btn focused" data-mood="focused">
+        <span class="mood-icon">⚡</span>
+        <span class="mood-label">Focused</span>
+      </button>
+      
+      <button class="mood-btn relaxed" data-mood="relaxed">
+        <span class="mood-icon">🌊</span>
+        <span class="mood-label">Relaxed</span>
+      </button>
+      
+      <button class="mood-btn creative" data-mood="creative">
+        <span class="mood-icon">✨</span>
+        <span class="mood-label">Creative</span>
+      </button>
+    </div>
+    
+    <div id="customMoodsSection" style="display: none;">
+      <div class="custom-moods-header">
+        <h3>Custom Moods</h3>
+      </div>
+      <div id="customMoodsList" class="custom-moods-list-popup">
+        <!-- Custom moods will be dynamically added here -->
+      </div>
+    </div>
+    
+    <div class="current-mood" id="currentMood">
+      <span class="current-label">Current mood:</span>
+      <span class="current-value" id="currentMoodValue">None</span>
+    </div>
+    
+    <div id="errorMessage" class="error-message" style="display: none;"></div>
+    <div id="statusMessage" class="status-message" style="display: none;"></div>
+    
+    <footer>
+      <a href="options.html" target="_blank" class="options-link">⚙️ Customize Moods</a>
+    </footer>
+  </div>
+  
+  <script src="popup.js"></script>
+</body>
+</html>
+

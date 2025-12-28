@@ -1,0 +1,297 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  width: 320px;
+  min-height: 400px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: #fff;
+}
+
+.container {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+header {
+  text-align: center;
+}
+
+header h1 {
+  font-size: 24px;
+  font-weight: 700;
+  margin-bottom: 5px;
+  text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+.subtitle {
+  font-size: 12px;
+  opacity: 0.9;
+  font-weight: 300;
+}
+
+.mood-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mood-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border: none;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.mood-btn::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  transform: translate(-50%, -50%);
+  transition: width 0.6s, height 0.6s;
+}
+
+.mood-btn:active::before {
+  width: 300px;
+  height: 300px;
+}
+
+.mood-btn:active {
+  transform: scale(0.95);
+}
+
+.mood-btn.focused {
+  background: linear-gradient(135deg, #FFD700 0%, #FFA500 100%);
+  color: #333;
+}
+
+.mood-btn.focused:hover {
+  background: linear-gradient(135deg, #FFE44D 0%, #FFB84D 100%);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 12px rgba(255, 215, 0, 0.4);
+}
+
+.mood-btn.relaxed {
+  background: linear-gradient(135deg, #87CEEB 0%, #4682B4 100%);
+  color: #fff;
+}
+
+.mood-btn.relaxed:hover {
+  background: linear-gradient(135deg, #B0E0E6 0%, #5F9EA0 100%);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 12px rgba(135, 206, 235, 0.4);
+}
+
+.mood-btn.creative {
+  background: linear-gradient(135deg, #FF69B4 0%, #FF1493 100%);
+  color: #fff;
+}
+
+.mood-btn.creative:hover {
+  background: linear-gradient(135deg, #FF8CC8 0%, #FF4DA6 100%);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 12px rgba(255, 105, 180, 0.4);
+}
+
+.mood-icon {
+  font-size: 24px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+}
+
+.mood-label {
+  font-size: 18px;
+  letter-spacing: 0.5px;
+}
+
+.current-mood {
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  text-align: center;
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.current-label {
+  font-size: 12px;
+  opacity: 0.8;
+  margin-right: 8px;
+}
+
+.current-value {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+footer {
+  text-align: center;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.options-link {
+  color: #fff;
+  text-decoration: none;
+  font-size: 13px;
+  opacity: 0.9;
+  transition: opacity 0.2s;
+  display: inline-block;
+}
+
+.options-link:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+/* Animation for mood change */
+@keyframes pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+.mood-btn.active {
+  animation: pulse 0.5s ease-in-out;
+  box-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+}
+
+.error-message {
+  padding: 12px;
+  background: rgba(220, 53, 69, 0.9);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff;
+  border: 1px solid rgba(220, 53, 69, 1);
+  animation: slideDown 0.3s ease-out;
+}
+
+.status-message {
+  padding: 12px;
+  background: rgba(40, 167, 69, 0.9);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  color: #fff;
+  border: 1px solid rgba(40, 167, 69, 1);
+  animation: slideDown 0.3s ease-out;
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mood-btn.loading {
+  opacity: 0.7;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.custom-moods-header {
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.custom-moods-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.9;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.custom-moods-list-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-mood-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.custom-mood-btn::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+  transform: translate(-50%, -50%);
+  transition: width 0.6s, height 0.6s;
+}
+
+.custom-mood-btn:active::before {
+  width: 300px;
+  height: 300px;
+}
+
+.custom-mood-btn:active {
+  transform: scale(0.95);
+}
+
+.custom-mood-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 10px rgba(0, 0, 0, 0.2);
+}
+
+.custom-mood-icon-small {
+  font-size: 20px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+}
+
+.custom-mood-label {
+  font-size: 15px;
+  letter-spacing: 0.3px;
+}
+
