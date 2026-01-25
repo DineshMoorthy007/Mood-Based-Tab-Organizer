@@ -37,6 +37,15 @@ function refreshCurrentMood() {
 // Initial load
 refreshCurrentMood();
 
+// Request theme reapplication when popup opens
+chrome.runtime.sendMessage({ action: 'reapplyTheme' }, (response) => {
+  if (chrome.runtime.lastError) {
+    console.log('[Popup] Could not reapply theme:', chrome.runtime.lastError);
+  } else if (response && response.success) {
+    console.log('[Popup] Theme reapplied successfully');
+  }
+});
+
 // Refresh when popup becomes visible (in case it was already open)
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {

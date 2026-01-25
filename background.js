@@ -97,36 +97,350 @@ const DEFAULT_CONFIG = {
 // Initialize storage with defaults if not present
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.sync.get(['moods'], (result) => {
+    if (chrome.runtime.lastError) {
+      console.error('[Background] Error getting moods from storage:', chrome.runtime.lastError);
+      return;
+    }
+    
     if (!result.moods) {
-      chrome.storage.sync.set(DEFAULT_CONFIG);
+      chrome.storage.sync.set(DEFAULT_CONFIG, () => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] Error setting default config:', chrome.runtime.lastError);
+        }
+      });
     } else {
-      // Merge with defaults to ensure all properties exist
+      // Deep merge with defaults to ensure all properties exist, especially theme structure
       const merged = {
         moods: {
-          focused: { ...DEFAULT_CONFIG.moods.focused, ...result.moods.focused },
-          relaxed: { ...DEFAULT_CONFIG.moods.relaxed, ...result.moods.relaxed },
-          creative: { ...DEFAULT_CONFIG.moods.creative, ...result.moods.creative }
+          focused: deepMerge(DEFAULT_CONFIG.moods.focused, result.moods.focused || {}),
+          relaxed: deepMerge(DEFAULT_CONFIG.moods.relaxed, result.moods.relaxed || {}),
+          creative: deepMerge(DEFAULT_CONFIG.moods.creative, result.moods.creative || {})
         }
       };
-      chrome.storage.sync.set(merged);
+      chrome.storage.sync.set(merged, () => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] Error saving merged config:', chrome.runtime.lastError);
+        }
+      });
     }
   });
+  
+  // Reapply theme on install/update
+  reapplyCurrentTheme();
+});
+
+// Reapply current theme (useful when extension restarts or theme is lost)
+async function reapplyCurrentTheme() {
+  return new Promise((resolve) => {
+    try {
+      chrome.storage.sync.get(['currentMood', 'currentMoodIsCustom'], async (result) => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] Error getting current mood for theme reapply:', chrome.runtime.lastError);
+          resolve();
+          return;
+        }
+        
+        const currentMood = result.currentMood;
+        const isCustom = result.currentMoodIsCustom === true;
+        
+        if (currentMood && currentMood !== 'none') {
+          console.log('[Background] Reapplying theme for mood:', currentMood);
+          const config = await getMoodConfig(currentMood, isCustom);
+          if (config && config.theme) {
+            await applyTheme(config.theme);
+            console.log('[Background] Theme reapplied successfully');
+          }
+        }
+        resolve();
+      });
+    } catch (error) {
+      console.error('[Background] Error reapplying theme:', error);
+      resolve();
+    }
+  });
+}
+
+// Reapply theme when browser starts
+chrome.runtime.onStartup.addListener(() => {
+  console.log('[Background] Extension started, reapplying theme...');
+  reapplyCurrentTheme();
+});
+
+// Reapply theme when tabs are activated (ensures theme persists)
+// Use debouncing to avoid excessive theme reapplications
+let themeReapplyTimeout = null;
+chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  // Debounce: clear previous timeout and set new one
+  if (themeReapplyTimeout) {
+    clearTimeout(themeReapplyTimeout);
+  }
+  themeReapplyTimeout = setTimeout(() => {
+    reapplyCurrentTheme();
+    themeReapplyTimeout = null;
+  }, 500); // Increased delay to reduce frequency
+});
+
+// Reapply theme when tabs are updated (e.g., when navigating)
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  // Only reapply when tab is complete and active, and debounce
+  if (changeInfo.status === 'complete' && tab && tab.active) {
+    if (themeReapplyTimeout) {
+      clearTimeout(themeReapplyTimeout);
+    }
+    themeReapplyTimeout = setTimeout(() => {
+      reapplyCurrentTheme();
+      themeReapplyTimeout = null;
+    }, 500);
+  }
 });
 
 // Helper function to get domain from URL
 function getDomain(url) {
   try {
     const urlObj = new URL(url);
-    return urlObj.hostname.replace('www.', '');
+    return urlObj.hostname.replace('www.', '').toLowerCase();
   } catch (e) {
     return '';
   }
 }
 
-// Helper function to check if domain matches any in list
+// Helper function to check if domain matches any in list (improved matching)
 function matchesDomain(url, domainList) {
+  if (!url || !domainList || domainList.length === 0) return false;
+  
   const domain = getDomain(url);
-  return domainList.some(d => domain.includes(d) || domain.endsWith('.' + d));
+  if (!domain) return false;
+  
+  return domainList.some(d => {
+    const checkDomain = d.toLowerCase().replace('www.', '');
+    // Exact match
+    if (domain === checkDomain) return true;
+    // Subdomain match (e.g., sub.example.com matches example.com)
+    if (domain.endsWith('.' + checkDomain)) return true;
+    return false;
+  });
+}
+
+// Deep merge helper function
+function deepMerge(target, source) {
+  const output = { ...target };
+  if (isObject(target) && isObject(source)) {
+    Object.keys(source).forEach(key => {
+      if (isObject(source[key])) {
+        if (!(key in target)) {
+          Object.assign(output, { [key]: source[key] });
+        } else {
+          output[key] = deepMerge(target[key], source[key]);
+        }
+      } else {
+        Object.assign(output, { [key]: source[key] });
+      }
+    });
+  }
+  return output;
+}
+
+function isObject(item) {
+  return item && typeof item === 'object' && !Array.isArray(item);
+}
+
+// Wait for tab to load and get its final URL
+async function waitForTabLoad(tabId, maxWait = 5000) {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    
+    const checkTab = async () => {
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        if (!tab) {
+          console.warn(`[Background] Tab ${tabId} not found`);
+          resolve(null);
+          return;
+        }
+        
+        // Check if tab is complete and has a valid URL (not chrome:// or chrome-extension://)
+        if (tab.status === 'complete' && tab.url && 
+            !tab.url.startsWith('chrome://') && 
+            !tab.url.startsWith('chrome-extension://') &&
+            !tab.url.startsWith('about:')) {
+          resolve(tab);
+          return;
+        }
+        
+        if (Date.now() - startTime > maxWait) {
+          // Timeout - return whatever we have (even if it's chrome://)
+          console.warn(`[Background] Timeout waiting for tab ${tabId} to load`);
+          resolve(tab);
+          return;
+        }
+        
+        // Check again in 100ms
+        setTimeout(checkTab, 100);
+      } catch (error) {
+        // Tab might have been closed or doesn't exist
+        if (error.message && error.message.includes('No tab with id')) {
+          console.warn(`[Background] Tab ${tabId} was closed or doesn't exist`);
+        } else {
+          console.warn(`[Background] Error checking tab ${tabId}:`, error);
+        }
+        resolve(null);
+      }
+    };
+    
+    checkTab();
+  });
+}
+
+// Wait for multiple tabs to load
+async function waitForTabsLoad(tabIds, maxWait = 5000) {
+  const promises = tabIds.map(id => waitForTabLoad(id, maxWait));
+  return Promise.all(promises);
+}
+
+// Get current window ID
+async function getCurrentWindowId() {
+  try {
+    const window = await chrome.windows.getCurrent();
+    return window ? window.id : null;
+  } catch (error) {
+    console.warn('[Background] Error getting current window:', error);
+    // Fallback: get the last focused window
+    try {
+      const windows = await chrome.windows.getAll({ populate: false });
+      if (windows.length > 0) {
+        return windows[0].id;
+      }
+    } catch (fallbackError) {
+      console.warn('[Background] Error getting fallback window:', fallbackError);
+    }
+    return null;
+  }
+}
+
+// Group tabs ensuring they're in the same window
+async function groupTabsSafely(tabIds, groupTitle, groupColor) {
+  if (!tabIds || tabIds.length < 2) {
+    console.log(`[Background] Cannot group: need 2+ tabs, got ${tabIds.length}`);
+    return null;
+  }
+  
+  try {
+    // Get all tabs to check their windows and groups
+    const tabs = await chrome.tabs.query({});
+    const tabsToGroup = [];
+    const windowIds = new Set();
+    const tabsToUngroup = [];
+    
+    // Filter and collect tabs that exist
+    for (const tabId of tabIds) {
+      const tab = tabs.find(t => t.id === tabId);
+      if (tab && tab.url) {
+        tabsToGroup.push(tabId);
+        windowIds.add(tab.windowId);
+        // Check if tab is already in a group (groupId !== -1 means it's grouped)
+        if (tab.groupId !== undefined && tab.groupId !== -1) {
+          tabsToUngroup.push(tabId);
+        }
+      }
+    }
+    
+    if (tabsToGroup.length < 2) {
+      console.log(`[Background] Cannot group: only ${tabsToGroup.length} valid tabs found`);
+      return null;
+    }
+    
+    console.log(`[Background] Preparing to group ${tabsToGroup.length} tabs: ${tabsToGroup.join(', ')}`);
+    
+    // Ungroup tabs that are already in groups (Chrome requires this)
+    if (tabsToUngroup.length > 0) {
+      console.log(`[Background] Ungrouping ${tabsToUngroup.length} tabs that are already in groups`);
+      try {
+        // Use chrome.tabs.group with groupId: -1 to ungroup tabs
+        // This is the correct Chrome API method to ungroup tabs
+        await chrome.tabs.group({ tabIds: tabsToUngroup, groupId: -1 });
+        // Wait for ungrouping to complete
+        await new Promise(resolve => setTimeout(resolve, 200));
+      } catch (error) {
+        console.warn('[Background] Error ungrouping tabs:', error);
+        // If grouping with -1 fails, try removing groups individually
+        try {
+          // Refresh tabs list to get current group IDs
+          const tabsToUngroupInfo = await chrome.tabs.query({});
+          const groupIds = new Set();
+          for (const tabId of tabsToUngroup) {
+            const tab = tabsToUngroupInfo.find(t => t.id === tabId);
+            if (tab && tab.groupId !== undefined && tab.groupId !== -1) {
+              groupIds.add(tab.groupId);
+            }
+          }
+          // Remove groups (this will ungroup all tabs in those groups)
+          for (const groupId of groupIds) {
+            try {
+              await chrome.tabGroups.remove(groupId);
+            } catch (removeError) {
+              console.warn(`[Background] Could not remove group ${groupId}:`, removeError);
+            }
+          }
+          await new Promise(resolve => setTimeout(resolve, 200));
+        } catch (fallbackError) {
+          console.warn('[Background] Fallback ungrouping also failed:', fallbackError);
+          // Last resort: try ungrouping by moving tabs (this should preserve grouping for other tabs)
+          // But we'll skip this as it's unreliable
+        }
+      }
+    }
+    
+    // If tabs are in different windows, move them to the first window
+    if (windowIds.size > 1) {
+      console.log(`[Background] Tabs are in ${windowIds.size} different windows, moving to first window`);
+      const firstWindowId = Array.from(windowIds)[0];
+      
+      // Refresh tabs list after ungrouping
+      const updatedTabs = await chrome.tabs.query({});
+      
+      for (const tabId of tabsToGroup) {
+        const tab = updatedTabs.find(t => t.id === tabId);
+        if (tab && tab.windowId !== firstWindowId) {
+          try {
+            await chrome.tabs.move(tabId, { windowId: firstWindowId, index: -1 });
+          } catch (error) {
+            console.warn(`[Background] Could not move tab ${tabId} to window ${firstWindowId}:`, error);
+          }
+        }
+      }
+      
+      // Wait a bit for moves to complete
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    
+    // Refresh tabs list one more time before grouping
+    const finalTabs = await chrome.tabs.query({});
+    const finalTabsToGroup = tabsToGroup.filter(tabId => {
+      const tab = finalTabs.find(t => t.id === tabId);
+      return tab && tab.url; // Ensure tab still exists and has URL
+    });
+    
+    if (finalTabsToGroup.length < 2) {
+      console.log(`[Background] Cannot group: only ${finalTabsToGroup.length} valid tabs after processing`);
+      return null;
+    }
+    
+    console.log(`[Background] Grouping ${finalTabsToGroup.length} tabs: ${finalTabsToGroup.join(', ')}`);
+    
+    // Now group the tabs
+    const groupId = await chrome.tabs.group({ tabIds: finalTabsToGroup });
+    await chrome.tabGroups.update(groupId, {
+      title: groupTitle,
+      color: groupColor
+    });
+    
+    console.log(`[Background] Successfully grouped ${finalTabsToGroup.length} tabs: ${groupTitle}`);
+    return groupId;
+  } catch (error) {
+    console.error('[Background] Error grouping tabs:', error);
+    console.error('[Background] Error details:', error.message);
+    throw error; // Re-throw so caller knows it failed
+  }
 }
 
 // Message handler
@@ -170,6 +484,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     
     return true; // Keep channel open for async response
+  } else if (message.action === 'reapplyTheme') {
+    // Reapply current theme (called from popup/options pages)
+    reapplyCurrentTheme()
+      .then(() => {
+        sendResponse({ success: true });
+      })
+      .catch((error) => {
+        console.error('[Background] Error reapplying theme:', error);
+        sendResponse({ success: false, error: error.message });
+      });
+    return true; // Keep channel open for async response
   } else {
     // Unknown action
     console.warn('[Background] Unknown action:', message.action);
@@ -210,10 +535,16 @@ async function handleMoodChange(mood, isCustom = false) {
       console.log('[Background] Mood-specific actions completed for:', mood);
     }
     
-    // Apply theme
+    // Apply theme - validate first
     console.log('[Background] Applying theme...');
-    await applyTheme(config.theme);
-    console.log('[Background] Theme applied successfully');
+    if (config.theme && config.theme.colors) {
+      await applyTheme(config.theme);
+      console.log('[Background] Theme applied successfully');
+    } else {
+      console.warn('[Background] No theme found in config, skipping theme application');
+      console.warn('[Background] Config keys:', Object.keys(config));
+      console.warn('[Background] Config:', config);
+    }
     
     // Save current mood
     console.log('[Background] Saving current mood to storage:', mood);
@@ -235,11 +566,21 @@ async function getMoodConfig(mood, isCustom = false) {
   return new Promise((resolve) => {
     if (isCustom) {
       chrome.storage.sync.get(['customMoods'], (result) => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] Error getting custom moods:', chrome.runtime.lastError);
+          resolve(null);
+          return;
+        }
         const customMoods = result.customMoods || {};
         resolve(customMoods[mood]);
       });
     } else {
       chrome.storage.sync.get(['moods'], (result) => {
+        if (chrome.runtime.lastError) {
+          console.error('[Background] Error getting moods:', chrome.runtime.lastError);
+          resolve(DEFAULT_CONFIG.moods[mood] || null);
+          return;
+        }
         const moods = result.moods || DEFAULT_CONFIG.moods;
         resolve(moods[mood] || DEFAULT_CONFIG.moods[mood]);
       });
@@ -249,121 +590,192 @@ async function getMoodConfig(mood, isCustom = false) {
 
 // Apply Chrome theme
 async function applyTheme(theme) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     // Check if chrome.theme API is available
     if (!chrome.theme || typeof chrome.theme.update !== 'function') {
       console.warn('[Background] chrome.theme API is not available. Theme will not be applied.');
-      // Don't reject - just resolve without applying theme
-      // This allows mood switching to continue even if theme API is unavailable
       resolve();
       return;
     }
     
-    console.log('[Background] Updating theme with:', theme);
-    chrome.theme.update(theme, () => {
+    // Validate theme structure
+    if (!theme) {
+      console.error('[Background] Theme is null or undefined');
+      resolve();
+      return;
+    }
+    
+    if (!theme.colors || typeof theme.colors !== 'object') {
+      console.error('[Background] Invalid theme structure - missing or invalid colors:', theme);
+      resolve();
+      return;
+    }
+    
+    // Ensure theme has required structure with all necessary color properties
+    const themeToApply = {
+      images: theme.images || {},
+      colors: {
+        ...theme.colors
+      }
+    };
+    
+    console.log('[Background] Updating theme with colors:', Object.keys(themeToApply.colors));
+    console.log('[Background] Theme colors:', themeToApply.colors);
+    
+    // Apply theme
+    chrome.theme.update(themeToApply, () => {
       if (chrome.runtime.lastError) {
-        console.error('[Background] Theme update error:', chrome.runtime.lastError);
-        // Don't reject - just log the error and continue
-        // This allows mood switching to succeed even if theme fails
-        console.warn('[Background] Continuing without theme update');
+        console.error('[Background] Theme update error:', chrome.runtime.lastError.message);
+        console.error('[Background] Full error object:', chrome.runtime.lastError);
         resolve();
       } else {
-        console.log('[Background] Theme updated successfully');
-        resolve();
+        console.log('[Background] Theme update call completed successfully');
+        // Small delay before verification to ensure theme is applied
+        setTimeout(() => {
+          chrome.theme.getCurrent((currentTheme) => {
+            if (chrome.runtime.lastError) {
+              console.warn('[Background] Could not verify theme:', chrome.runtime.lastError);
+            } else {
+              console.log('[Background] Verified theme applied. Frame color:', currentTheme?.colors?.frame);
+            }
+            resolve();
+          });
+        }, 100);
       }
     });
   });
 }
 
-// Focused mode: Open work tabs and group them by domain
+// Helper function to find tab by URL (flexible matching for query parameters)
+async function findTabByUrl(urlPattern) {
+  try {
+    // Try exact match first
+    let tabs = await chrome.tabs.query({ url: urlPattern });
+    if (tabs.length > 0) {
+      return tabs[0];
+    }
+    
+    // If exact match fails, try matching by base URL (without query params)
+    try {
+      const urlObj = new URL(urlPattern);
+      const baseUrl = `${urlObj.protocol}//${urlObj.host}${urlObj.pathname}`;
+      tabs = await chrome.tabs.query({});
+      return tabs.find(tab => {
+        if (!tab.url) return false;
+        try {
+          const tabUrlObj = new URL(tab.url);
+          const tabBaseUrl = `${tabUrlObj.protocol}//${tabUrlObj.host}${tabUrlObj.pathname}`;
+          return tabBaseUrl === baseUrl || tab.url.includes(baseUrl);
+        } catch (e) {
+          return tab.url.includes(baseUrl);
+        }
+      });
+    } catch (e) {
+      // If URL parsing fails, try simple includes match
+      tabs = await chrome.tabs.query({});
+      return tabs.find(tab => tab.url && tab.url.includes(urlPattern));
+    }
+  } catch (error) {
+    console.warn('[Background] Error finding tab by URL:', error);
+    return null;
+  }
+}
+
+// Focused mode: Open work tabs and group them
 async function handleFocusedMode(config) {
   console.log('[Background] handleFocusedMode started');
   const tabs = await chrome.tabs.query({});
   const workDomains = config.workDomains || [];
+  const currentWindowId = await getCurrentWindowId();
   
-  // Check which work domains are already open
-  const openWorkTabs = [];
+  // Track existing and newly created tabs
+  const existingWorkTabs = [];
+  const newlyCreatedTabs = [];
   const workDomainUrls = {};
   
+  // Check which work domains are already open - collect ALL matching tabs, not just first
   for (const domain of workDomains) {
     const domainUrl = `https://${domain}`;
     workDomainUrls[domain] = domainUrl;
     
     for (const tab of tabs) {
       if (tab.url && matchesDomain(tab.url, [domain])) {
-        openWorkTabs.push(tab.id);
-        break;
+        if (!existingWorkTabs.includes(tab.id)) {
+          existingWorkTabs.push(tab.id);
+        }
       }
     }
   }
   
-  // Open missing work domains
+  // Open missing work domains in current window
   for (const [domain, url] of Object.entries(workDomainUrls)) {
     const isOpen = tabs.some(tab => tab.url && matchesDomain(tab.url, [domain]));
     if (!isOpen) {
       try {
         console.log('[Background] Opening work domain:', domain);
-        const newTab = await chrome.tabs.create({ url, active: false });
-        openWorkTabs.push(newTab.id);
+        const tabOptions = { url, active: false };
+        if (currentWindowId) {
+          tabOptions.windowId = currentWindowId;
+        }
+        const newTab = await chrome.tabs.create(tabOptions);
+        newlyCreatedTabs.push(newTab.id);
       } catch (error) {
         console.error(`[Background] Error opening ${domain}:`, error);
       }
     }
   }
   
-  // Get updated tabs list after opening new ones
-  const allTabs = await chrome.tabs.query({});
+  // Wait for newly created tabs to load
+  if (newlyCreatedTabs.length > 0) {
+    console.log(`[Background] Waiting for ${newlyCreatedTabs.length} tabs to load...`);
+    await waitForTabsLoad(newlyCreatedTabs);
+  }
   
-  // Collect all work tabs (both existing and newly opened)
-  const allWorkTabs = [];
-  for (const tab of allTabs) {
-    if (tab.url && matchesDomain(tab.url, workDomains)) {
-      allWorkTabs.push(tab.id);
+  // Collect all work tabs (both existing and newly opened) - track by ID first
+  const allWorkTabs = [...existingWorkTabs];
+  
+  // Add newly created tabs by ID (they should match, but verify)
+  for (const tabId of newlyCreatedTabs) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab && tab.url && matchesDomain(tab.url, workDomains)) {
+        if (!allWorkTabs.includes(tabId)) {
+          allWorkTabs.push(tabId);
+        }
+      }
+    } catch (error) {
+      // Tab might have been closed
+      console.warn(`[Background] Tab ${tabId} no longer exists, skipping`);
     }
   }
   
-  // Group work tabs by domain
-  const domainGroups = {};
+  // Get updated tabs list and check for any other matching tabs we might have missed
+  const allTabs = await chrome.tabs.query({});
   for (const tab of allTabs) {
     if (tab.url && matchesDomain(tab.url, workDomains)) {
-      const domain = getDomain(tab.url);
-      if (domain) {
-        if (!domainGroups[domain]) {
-          domainGroups[domain] = [];
-        }
-        domainGroups[domain].push(tab.id);
+      if (!allWorkTabs.includes(tab.id)) {
+        allWorkTabs.push(tab.id);
       }
     }
   }
   
-  // Create groups for each domain (only if 2+ tabs)
+  console.log(`[Background] Found ${allWorkTabs.length} work tabs to process`);
+  console.log(`[Background] Work tab IDs: ${allWorkTabs.join(', ')}`);
+  
+  // Group work tabs first (before moving)
   if (allWorkTabs.length > 1) {
     try {
-      const groupId = await chrome.tabs.group({ tabIds: allWorkTabs });
-      await chrome.tabGroups.update(groupId, {
-        title: 'Work Tabs',
-        color: 'yellow'
-      });
+      await groupTabsSafely(allWorkTabs, 'Work Tabs', 'yellow');
     } catch (error) {
-      console.error('[Background] Error grouping work tabs:', error);
-      // Try grouping by domain if single group fails
-      for (const [domain, tabIds] of Object.entries(domainGroups)) {
-        if (tabIds.length > 1) {
-          try {
-            const groupId = await chrome.tabs.group({ tabIds });
-            await chrome.tabGroups.update(groupId, {
-              title: domain,
-              color: 'yellow'
-            });
-          } catch (domainError) {
-            console.error(`[Background] Error grouping tabs for ${domain}:`, domainError);
-          }
-        }
-      }
+      console.error('[Background] Failed to group work tabs:', error);
     }
+  } else if (allWorkTabs.length === 1) {
+    console.log('[Background] Only 1 work tab, skipping grouping (requires 2+ tabs)');
+  } else {
+    console.log('[Background] No work tabs found to group');
   }
   
-  // Move work tabs to front
+  // Move work tabs to front (after grouping)
   if (allWorkTabs.length > 0) {
     try {
       await chrome.tabs.move(allWorkTabs, { index: 0 });
@@ -373,53 +785,140 @@ async function handleFocusedMode(config) {
   }
 }
 
-// Relaxed mode: Pin entertainment tabs and open playlist
+// Relaxed mode: Open entertainment tabs, group them, pin them, and open playlist
 async function handleRelaxedMode(config) {
+  console.log('[Background] handleRelaxedMode started');
   const tabs = await chrome.tabs.query({});
   const entertainmentDomains = config.entertainmentDomains || [];
   const playlistUrl = config.playlistUrl || '';
+  const currentWindowId = await getCurrentWindowId();
   
-  // Pin entertainment tabs
-  const entertainmentTabs = [];
-  for (const tab of tabs) {
-    if (tab.url && matchesDomain(tab.url, entertainmentDomains)) {
-      entertainmentTabs.push(tab.id);
+  // Track existing and newly created tabs
+  const existingEntertainmentTabs = [];
+  const newlyCreatedTabs = [];
+  const entertainmentDomainUrls = {};
+  
+  // Check which entertainment domains are already open - collect ALL matching tabs, not just first
+  for (const domain of entertainmentDomains) {
+    const domainUrl = `https://${domain}`;
+    entertainmentDomainUrls[domain] = domainUrl;
+    
+    for (const tab of tabs) {
+      if (tab.url && matchesDomain(tab.url, [domain])) {
+        if (!existingEntertainmentTabs.includes(tab.id)) {
+          existingEntertainmentTabs.push(tab.id);
+        }
+      }
     }
   }
   
-  for (const tabId of entertainmentTabs) {
+  // Open missing entertainment domains in current window
+  for (const [domain, url] of Object.entries(entertainmentDomainUrls)) {
+    const isOpen = tabs.some(tab => tab.url && matchesDomain(tab.url, [domain]));
+    if (!isOpen) {
+      try {
+        console.log('[Background] Opening entertainment domain:', domain);
+        const tabOptions = { url, active: false };
+        if (currentWindowId) {
+          tabOptions.windowId = currentWindowId;
+        }
+        const newTab = await chrome.tabs.create(tabOptions);
+        newlyCreatedTabs.push(newTab.id);
+      } catch (error) {
+        console.error(`[Background] Error opening ${domain}:`, error);
+      }
+    }
+  }
+  
+  // Wait for newly created tabs to load
+  if (newlyCreatedTabs.length > 0) {
+    console.log(`[Background] Waiting for ${newlyCreatedTabs.length} tabs to load...`);
+    await waitForTabsLoad(newlyCreatedTabs);
+  }
+  
+  // Collect all entertainment tabs (both existing and newly opened) - track by ID first
+  const allEntertainmentTabs = [...existingEntertainmentTabs];
+  
+  // Add newly created tabs by ID (they should match, but verify)
+  for (const tabId of newlyCreatedTabs) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab && tab.url && matchesDomain(tab.url, entertainmentDomains)) {
+        if (!allEntertainmentTabs.includes(tabId)) {
+          allEntertainmentTabs.push(tabId);
+        }
+      }
+    } catch (error) {
+      // Tab might have been closed
+      console.warn(`[Background] Tab ${tabId} no longer exists, skipping`);
+    }
+  }
+  
+  // Get updated tabs list and check for any other matching tabs we might have missed
+  const allTabs = await chrome.tabs.query({});
+  for (const tab of allTabs) {
+    if (tab.url && matchesDomain(tab.url, entertainmentDomains)) {
+      if (!allEntertainmentTabs.includes(tab.id)) {
+        allEntertainmentTabs.push(tab.id);
+      }
+    }
+  }
+  
+  console.log(`[Background] Found ${allEntertainmentTabs.length} entertainment tabs to process`);
+  console.log(`[Background] Entertainment tab IDs: ${allEntertainmentTabs.join(', ')}`);
+  
+  // Pin entertainment tabs
+  for (const tabId of allEntertainmentTabs) {
     try {
       await chrome.tabs.update(tabId, { pinned: true });
     } catch (error) {
-      console.error('Error pinning tab:', error);
+      console.error('[Background] Error pinning tab:', error);
     }
   }
   
-  // Move pinned tabs to front
-  if (entertainmentTabs.length > 0) {
+  // Group entertainment tabs first (before moving)
+  if (allEntertainmentTabs.length > 1) {
     try {
-      await chrome.tabs.move(entertainmentTabs, { index: 0 });
+      await groupTabsSafely(allEntertainmentTabs, 'Entertainment', 'blue');
     } catch (error) {
-      console.error('Error moving entertainment tabs:', error);
+      console.error('[Background] Failed to group entertainment tabs:', error);
+    }
+  } else if (allEntertainmentTabs.length === 1) {
+    console.log('[Background] Only 1 entertainment tab, skipping grouping (requires 2+ tabs)');
+  } else {
+    console.log('[Background] No entertainment tabs found to group');
+  }
+  
+  // Move pinned tabs to front (after grouping)
+  if (allEntertainmentTabs.length > 0) {
+    try {
+      await chrome.tabs.move(allEntertainmentTabs, { index: 0 });
+    } catch (error) {
+      console.error('[Background] Error moving entertainment tabs:', error);
     }
   }
   
   // Open playlist if URL is provided
   if (playlistUrl) {
     try {
-      // Check if playlist is already open
-      const existingTabs = await chrome.tabs.query({ url: playlistUrl });
-      if (existingTabs.length === 0) {
-        const newTab = await chrome.tabs.create({ url: playlistUrl, active: false });
+      // Check if playlist is already open (flexible URL matching)
+      const existingTab = await findTabByUrl(playlistUrl);
+      if (!existingTab) {
+        const tabOptions = { url: playlistUrl, active: false };
+        if (currentWindowId) {
+          tabOptions.windowId = currentWindowId;
+        }
+        const newTab = await chrome.tabs.create(tabOptions);
+        await waitForTabLoad(newTab.id);
         await chrome.tabs.move(newTab.id, { index: 0 });
         await chrome.tabs.update(newTab.id, { pinned: true });
       } else {
         // Activate existing playlist tab
-        await chrome.tabs.update(existingTabs[0].id, { active: true });
-        await chrome.tabs.move(existingTabs[0].id, { index: 0 });
+        await chrome.tabs.update(existingTab.id, { active: true });
+        await chrome.tabs.move(existingTab.id, { index: 0 });
       }
     } catch (error) {
-      console.error('Error opening playlist:', error);
+      console.error('[Background] Error opening playlist:', error);
     }
   }
 }
@@ -432,11 +931,14 @@ async function handleCustomMood(config) {
   const autoLaunchDomains = config.autoLaunchDomains || [];
   const matchDomains = config.matchDomains || [];
   const musicUrl = config.musicUrl;
+  const currentWindowId = await getCurrentWindowId();
+  
+  // Track newly created tabs
+  const newlyCreatedTabs = [];
   
   // Auto-launch websites
   if (autoLaunchDomains.length > 0) {
     console.log('[Background] Auto-launching websites:', autoLaunchDomains);
-    const openedTabs = [];
     
     for (const domainOrUrl of autoLaunchDomains) {
       // Check if it's already open
@@ -451,8 +953,12 @@ async function handleCustomMood(config) {
       if (!isOpen) {
         try {
           const url = domainOrUrl.startsWith('http') ? domainOrUrl : `https://${domainOrUrl}`;
-          const newTab = await chrome.tabs.create({ url, active: false });
-          openedTabs.push(newTab.id);
+          const tabOptions = { url, active: false };
+          if (currentWindowId) {
+            tabOptions.windowId = currentWindowId;
+          }
+          const newTab = await chrome.tabs.create(tabOptions);
+          newlyCreatedTabs.push(newTab.id);
           console.log('[Background] Opened:', url);
         } catch (error) {
           console.error(`[Background] Error opening ${domainOrUrl}:`, error);
@@ -460,97 +966,134 @@ async function handleCustomMood(config) {
       }
     }
     
-    // Get updated tabs after opening
+    // Wait for newly created tabs to load
+    if (newlyCreatedTabs.length > 0) {
+      console.log(`[Background] Waiting for ${newlyCreatedTabs.length} tabs to load...`);
+      await waitForTabsLoad(newlyCreatedTabs);
+    }
+  }
+  
+  // Collect tabs to process based on match domains or all tabs
+  const tabsToProcess = [];
+  
+  // Collect tabs based on match domains
+  if (matchDomains.length > 0) {
     const allTabs = await chrome.tabs.query({});
-    
-    // Process tab actions
-    if (actions.length > 0) {
-      const tabsToProcess = [];
-      
-      // Collect tabs based on match domains
-      if (matchDomains.length > 0) {
-        for (const tab of allTabs) {
-          if (tab.url && matchesDomain(tab.url, matchDomains)) {
-            tabsToProcess.push(tab.id);
+    for (const tab of allTabs) {
+      if (tab.url && matchesDomain(tab.url, matchDomains)) {
+        tabsToProcess.push(tab.id);
+      }
+    }
+  } else if (autoLaunchDomains.length > 0) {
+    // If no match domains but we have auto-launch domains, use those
+    // First add newly created tabs by ID (verify they still exist)
+    for (const tabId of newlyCreatedTabs) {
+      try {
+        const tab = await chrome.tabs.get(tabId);
+        if (tab && tab.url && matchesDomain(tab.url, autoLaunchDomains)) {
+          if (!tabsToProcess.includes(tabId)) {
+            tabsToProcess.push(tabId);
           }
         }
-      } else {
-        // If no match domains, process all tabs
-        tabsToProcess.push(...allTabs.map(tab => tab.id));
+      } catch (error) {
+        // Tab might have been closed
+        console.warn(`[Background] Tab ${tabId} no longer exists, skipping`);
       }
-      
-      console.log('[Background] Processing', tabsToProcess.length, 'tabs with actions:', actions);
-      
-      // Pin tabs
-      if (actions.includes('pin')) {
-        for (const tabId of tabsToProcess) {
-          try {
-            await chrome.tabs.update(tabId, { pinned: true });
-          } catch (error) {
-            console.error('[Background] Error pinning tab:', error);
-          }
+    }
+    // Then check all tabs
+    const allTabs = await chrome.tabs.query({});
+    for (const tab of allTabs) {
+      if (tab.url && matchesDomain(tab.url, autoLaunchDomains)) {
+        if (!tabsToProcess.includes(tab.id)) {
+          tabsToProcess.push(tab.id);
         }
       }
-      
-      // Group tabs
-      if (actions.includes('group') && tabsToProcess.length > 1) {
+    }
+  } else {
+    // If no match domains, process all tabs
+    const allTabs = await chrome.tabs.query({});
+    tabsToProcess.push(...allTabs.map(tab => tab.id));
+  }
+  
+  console.log('[Background] Processing', tabsToProcess.length, 'tabs with actions:', actions);
+  console.log('[Background] Tabs to process IDs:', tabsToProcess.join(', '));
+  
+  // Process tab actions
+  if (actions.length > 0) {
+    // Pin tabs
+    if (actions.includes('pin')) {
+      for (const tabId of tabsToProcess) {
         try {
-          const groupId = await chrome.tabs.group({ tabIds: tabsToProcess });
-          await chrome.tabGroups.update(groupId, {
-            title: config.name || 'Custom Mood',
-            color: 'blue'
-          });
-          console.log('[Background] Grouped', tabsToProcess.length, 'tabs');
+          await chrome.tabs.update(tabId, { pinned: true });
         } catch (error) {
-          console.error('[Background] Error grouping tabs:', error);
-        }
-      }
-      
-      // Close non-matching tabs
-      if (actions.includes('close')) {
-        const tabsToClose = allTabs
-          .filter(tab => {
-            if (matchDomains.length === 0) return false; // Don't close all tabs if no match domains
-            return tab.url && !matchesDomain(tab.url, matchDomains);
-          })
-          .map(tab => tab.id);
-        
-        if (tabsToClose.length > 0) {
-          try {
-            await chrome.tabs.remove(tabsToClose);
-            console.log('[Background] Closed', tabsToClose.length, 'non-matching tabs');
-          } catch (error) {
-            console.error('[Background] Error closing tabs:', error);
-          }
-        }
-      }
-      
-      // Move processed tabs to front
-      if (tabsToProcess.length > 0) {
-        try {
-          await chrome.tabs.move(tabsToProcess, { index: 0 });
-        } catch (error) {
-          console.error('[Background] Error moving tabs:', error);
+          console.error('[Background] Error pinning tab:', error);
         }
       }
     }
     
-    // Open music/ambient sound
-    if (musicUrl) {
-      try {
-        const existingMusicTabs = await chrome.tabs.query({ url: musicUrl });
-        if (existingMusicTabs.length === 0) {
-          const musicTab = await chrome.tabs.create({ url: musicUrl, active: false });
-          await chrome.tabs.move(musicTab.id, { index: 0 });
-          await chrome.tabs.update(musicTab.id, { pinned: true });
-          console.log('[Background] Opened music/ambient sound:', musicUrl);
-        } else {
-          await chrome.tabs.update(existingMusicTabs[0].id, { active: true });
-          await chrome.tabs.move(existingMusicTabs[0].id, { index: 0 });
+    // Close non-matching tabs
+    if (actions.includes('close')) {
+      // Get fresh tab list for closing operation
+      const allTabs = await chrome.tabs.query({});
+      const tabsToClose = allTabs
+        .filter(tab => {
+          if (matchDomains.length === 0) return false; // Don't close all tabs if no match domains
+          return tab.url && !matchesDomain(tab.url, matchDomains);
+        })
+        .map(tab => tab.id);
+      
+      if (tabsToClose.length > 0) {
+        try {
+          await chrome.tabs.remove(tabsToClose);
+          console.log('[Background] Closed', tabsToClose.length, 'non-matching tabs');
+        } catch (error) {
+          console.error('[Background] Error closing tabs:', error);
         }
-      } catch (error) {
-        console.error('[Background] Error opening music URL:', error);
       }
+    }
+  }
+  
+  // Group tabs first (before moving) - always group if we have tabs to process
+  if (tabsToProcess.length > 1) {
+    try {
+      await groupTabsSafely(tabsToProcess, config.name || 'Custom Mood', 'blue');
+    } catch (error) {
+      console.error('[Background] Failed to group tabs for custom mood:', error);
+    }
+  } else if (tabsToProcess.length === 1) {
+    console.log('[Background] Only 1 tab to process, skipping grouping (requires 2+ tabs)');
+  }
+  
+  // Move processed tabs to front (after grouping)
+  if (tabsToProcess.length > 0) {
+    try {
+      await chrome.tabs.move(tabsToProcess, { index: 0 });
+    } catch (error) {
+      console.error('[Background] Error moving tabs:', error);
+    }
+  }
+  
+  // Open music/ambient sound
+  if (musicUrl) {
+    try {
+      // Check if music URL is already open (flexible URL matching)
+      const existingMusicTab = await findTabByUrl(musicUrl);
+      if (!existingMusicTab) {
+        const tabOptions = { url: musicUrl, active: false };
+        if (currentWindowId) {
+          tabOptions.windowId = currentWindowId;
+        }
+        const musicTab = await chrome.tabs.create(tabOptions);
+        await waitForTabLoad(musicTab.id);
+        await chrome.tabs.move(musicTab.id, { index: 0 });
+        await chrome.tabs.update(musicTab.id, { pinned: true });
+        console.log('[Background] Opened music/ambient sound:', musicUrl);
+      } else {
+        await chrome.tabs.update(existingMusicTab.id, { active: true });
+        await chrome.tabs.move(existingMusicTab.id, { index: 0 });
+      }
+    } catch (error) {
+      console.error('[Background] Error opening music URL:', error);
     }
   }
   
@@ -559,57 +1102,104 @@ async function handleCustomMood(config) {
 
 // Creative mode: Open design tools and rearrange tabs
 async function handleCreativeMode(config) {
+  console.log('[Background] handleCreativeMode started');
   const tabs = await chrome.tabs.query({});
   const designTools = config.designTools || [];
+  const currentWindowId = await getCurrentWindowId();
   
-  // Check which design tools are already open
-  const openDesignTabs = [];
+  // Track existing and newly created tabs
+  const existingDesignTabs = [];
+  const newlyCreatedTabs = [];
   const designToolUrls = {};
   
+  // Check which design tools are already open - collect ALL matching tabs, not just first
   for (const tool of designTools) {
     const toolUrl = `https://${tool}`;
     designToolUrls[tool] = toolUrl;
     
     for (const tab of tabs) {
       if (tab.url && matchesDomain(tab.url, [tool])) {
-        openDesignTabs.push(tab.id);
-        break;
+        if (!existingDesignTabs.includes(tab.id)) {
+          existingDesignTabs.push(tab.id);
+        }
       }
     }
   }
   
-  // Open missing design tools
+  // Open missing design tools in current window
   for (const [tool, url] of Object.entries(designToolUrls)) {
     const isOpen = tabs.some(tab => tab.url && matchesDomain(tab.url, [tool]));
     if (!isOpen) {
       try {
-        const newTab = await chrome.tabs.create({ url, active: false });
-        openDesignTabs.push(newTab.id);
+        console.log('[Background] Opening design tool:', tool);
+        const tabOptions = { url, active: false };
+        if (currentWindowId) {
+          tabOptions.windowId = currentWindowId;
+        }
+        const newTab = await chrome.tabs.create(tabOptions);
+        newlyCreatedTabs.push(newTab.id);
       } catch (error) {
-        console.error(`Error opening ${tool}:`, error);
+        console.error(`[Background] Error opening ${tool}:`, error);
       }
     }
   }
   
-  // Group design tool tabs
-  if (openDesignTabs.length > 1) {
+  // Wait for newly created tabs to load
+  if (newlyCreatedTabs.length > 0) {
+    console.log(`[Background] Waiting for ${newlyCreatedTabs.length} tabs to load...`);
+    await waitForTabsLoad(newlyCreatedTabs);
+  }
+  
+  // Collect all design tool tabs (both existing and newly opened) - track by ID first
+  const allDesignTabs = [...existingDesignTabs];
+  
+  // Add newly created tabs by ID (they should match, but verify)
+  for (const tabId of newlyCreatedTabs) {
     try {
-      const groupId = await chrome.tabs.group({ tabIds: openDesignTabs });
-      await chrome.tabGroups.update(groupId, {
-        title: 'Design Tools',
-        color: 'pink'
-      });
+      const tab = await chrome.tabs.get(tabId);
+      if (tab && tab.url && matchesDomain(tab.url, designTools)) {
+        if (!allDesignTabs.includes(tabId)) {
+          allDesignTabs.push(tabId);
+        }
+      }
     } catch (error) {
-      console.error('Error grouping design tabs:', error);
+      // Tab might have been closed
+      console.warn(`[Background] Tab ${tabId} no longer exists, skipping`);
     }
   }
   
-  // Move design tabs to front
-  if (openDesignTabs.length > 0) {
+  // Get updated tabs list and check for any other matching tabs we might have missed
+  const allTabs = await chrome.tabs.query({});
+  for (const tab of allTabs) {
+    if (tab.url && matchesDomain(tab.url, designTools)) {
+      if (!allDesignTabs.includes(tab.id)) {
+        allDesignTabs.push(tab.id);
+      }
+    }
+  }
+  
+  console.log(`[Background] Found ${allDesignTabs.length} design tool tabs to process`);
+  console.log(`[Background] Design tool tab IDs: ${allDesignTabs.join(', ')}`);
+  
+  // Group design tool tabs first (before moving)
+  if (allDesignTabs.length > 1) {
     try {
-      await chrome.tabs.move(openDesignTabs, { index: 0 });
+      await groupTabsSafely(allDesignTabs, 'Design Tools', 'pink');
     } catch (error) {
-      console.error('Error moving design tabs:', error);
+      console.error('[Background] Failed to group design tabs:', error);
+    }
+  } else if (allDesignTabs.length === 1) {
+    console.log('[Background] Only 1 design tool tab, skipping grouping (requires 2+ tabs)');
+  } else {
+    console.log('[Background] No design tool tabs found to group');
+  }
+  
+  // Move design tabs to front (after grouping)
+  if (allDesignTabs.length > 0) {
+    try {
+      await chrome.tabs.move(allDesignTabs, { index: 0 });
+    } catch (error) {
+      console.error('[Background] Error moving design tabs:', error);
     }
   }
 }

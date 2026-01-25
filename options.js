@@ -461,6 +461,15 @@ document.addEventListener('DOMContentLoaded', () => {
   loadPreferences();
   loadCustomMoods();
   
+  // Request theme reapplication when options page opens
+  chrome.runtime.sendMessage({ action: 'reapplyTheme' }, (response) => {
+    if (chrome.runtime.lastError) {
+      console.log('[Options] Could not reapply theme:', chrome.runtime.lastError);
+    } else if (response && response.success) {
+      console.log('[Options] Theme reapplied successfully');
+    }
+  });
+  
   document.getElementById('save-btn').addEventListener('click', savePreferences);
   document.getElementById('reset-btn').addEventListener('click', resetToDefaults);
   
